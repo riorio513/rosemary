@@ -1125,6 +1125,9 @@ ${servings}人分の分量を記載してください。
           </div>
           {!aiShowResult ? (
             <div>
+              <div className="app-sub" style={{ marginBottom: 0 }}>
+                家族のアレルギーや、家にある調理器具などを「設定」から登録しておくと、AI回答の質が良くなります
+              </div>
               <label>いつの献立?</label>
               <div className="meal-grid">
                 {MEALS.map((m) => (
