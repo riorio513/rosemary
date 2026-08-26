@@ -32,6 +32,20 @@ create table if not exists public.rosemary_settings (
 );
 alter table public.rosemary_settings enable row level security;
 
+-- 家族設定（誰と食べるか選ぶ用）。ひとりにつき1行、続柄ごとのアレルギー・好き嫌いを持つ。
+create table if not exists public.rosemary_family_members (
+  id               uuid        primary key default gen_random_uuid(),
+  user_id          text        not null,
+  relation         text        not null,
+  name             text        not null default '',
+  allergy_selected text[]      not null default '{}',
+  preferences      text        not null default '',
+  created_at       timestamptz not null default now()
+);
+alter table public.rosemary_family_members add column if not exists name text not null default '';
+create index if not exists rosemary_family_members_user_idx on public.rosemary_family_members (user_id);
+alter table public.rosemary_family_members enable row level security;
+
 -- このアプリは Next.js の API Route（サーバー側）からのみ DB に接続し、
 -- ブラウザに Supabase の公開キーを出さない。anon / authenticated ロールには
 -- 権限を渡さず RLS を有効のままにしておく（万一 URL を知られてもアプリ経由以外では触れない）。

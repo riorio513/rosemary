@@ -12,6 +12,7 @@ type Item = {
   createdAt: string;
 };
 type Tool = { id: string; name: string };
+type FamilyMember = { id: string; relation: string; name: string; allergySelected: string[]; preferences: string };
 type Screen = "top" | "manage" | "settings";
 
 const ALLERGY_LIST = [
@@ -23,6 +24,26 @@ const ALLERGY_LIST = [
 const CAT_ICON: Record<string, string> = { 肉: "🥩", 魚: "🐟", 野菜: "🥬", 調味料: "🧂", その他: "🍱" };
 const CAT_ORDER = ["肉", "魚", "野菜", "調味料", "その他"];
 const MEALS = ["朝食", "昼食", "おやつ", "夕食"];
+const RELATION_OPTIONS = ["自分", "配偶者", "母", "父", "息子", "娘", "祖母", "祖父", "兄", "姉", "弟", "妹", "孫"];
+
+/** 名前があれば「母（さくら）」、無ければ続柄（重複時は「息子1」のように連番）で表示する */
+function familyLabels(family: FamilyMember[]): Record<string, string> {
+  const unnamed = family.filter((m) => !m.name.trim());
+  const totals: Record<string, number> = {};
+  unnamed.forEach((m) => (totals[m.relation] = (totals[m.relation] ?? 0) + 1));
+  const counts: Record<string, number> = {};
+  const labels: Record<string, string> = {};
+  family.forEach((m) => {
+    const name = m.name.trim();
+    if (name) {
+      labels[m.id] = `${m.relation}（${name}）`;
+      return;
+    }
+    counts[m.relation] = (counts[m.relation] ?? 0) + 1;
+    labels[m.id] = totals[m.relation] > 1 ? `${m.relation}${counts[m.relation]}` : m.relation;
+  });
+  return labels;
+}
 
 async function api<T>(path: string, opts?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -75,6 +96,7 @@ export default function App() {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMeal, setAiMeal] = useState("朝食");
   const [aiServings, setAiServings] = useState("2");
+  const [aiFamilySelected, setAiFamilySelected] = useState<string[]>([]);
   const [aiMood, setAiMood] = useState("");
   const [aiNote, setAiNote] = useState("");
   const [aiAllergy, setAiAllergy] = useState<string[]>([]);
@@ -83,18 +105,25 @@ export default function App() {
   const [copyStatus, setCopyStatus] = useState("");
   const [toolInput, setToolInput] = useState("");
 
+  const [family, setFamily] = useState<FamilyMember[]>([]);
+  const [familyOpen, setFamilyOpen] = useState(false);
+  const [openMembers, setOpenMembers] = useState<Record<string, boolean>>({});
+  const [newRelation, setNewRelation] = useState(RELATION_OPTIONS[0]);
+
   useEffect(() => {
     (async () => {
       try {
-        const [i, t, s] = await Promise.all([
+        const [i, t, s, f] = await Promise.all([
           api<{ items: Item[] }>("/api/items"),
           api<{ tools: Tool[] }>("/api/tools"),
           api<{ settings: { allergySelected: string[]; notifOn: boolean } }>("/api/settings"),
+          api<{ family: FamilyMember[] }>("/api/family"),
         ]);
         setItems(i.items);
         setTools(t.tools);
         setAllergySelected(s.settings.allergySelected);
         setNotifOn(s.settings.notifOn);
+        setFamily(f.family);
       } catch (e) {
         showToast(e instanceof Error ? e.message : "読み込みに失敗しました");
       } finally {
@@ -190,6 +219,68 @@ export default function App() {
     }
   }
 
+  async function addFamilyMember() {
+    try {
+      const { member } = await api<{ member: FamilyMember }>("/api/family", {
+        method: "POST",
+        body: JSON.stringify({ relation: newRelation }),
+      });
+      setFamily((prev) => [...prev, member]);
+      setOpenMembers((prev) => ({ ...prev, [member.id]: true }));
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "追加に失敗しました");
+    }
+  }
+
+  async function removeFamilyMember(id: string) {
+    const prev = family;
+    setFamily((cur) => cur.filter((m) => m.id !== id));
+    setAiFamilySelected((cur) => cur.filter((x) => x !== id));
+    try {
+      await api(`/api/family/${id}`, { method: "DELETE" });
+    } catch (e) {
+      setFamily(prev);
+      showToast(e instanceof Error ? e.message : "削除に失敗しました");
+    }
+  }
+
+  async function saveFamilyMember(id: string, next: { allergySelected?: string[]; preferences?: string; name?: string }) {
+    const target = family.find((m) => m.id === id);
+    if (!target) return;
+    const allergySelected = next.allergySelected ?? target.allergySelected;
+    const preferences = next.preferences ?? target.preferences;
+    const name = next.name ?? target.name;
+    try {
+      await api(`/api/family/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({ allergySelected, preferences, name }),
+      });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "保存に失敗しました");
+    }
+  }
+
+  function toggleFamilyAllergy(id: string, allergy: string) {
+    setFamily((prev) =>
+      prev.map((m) => {
+        if (m.id !== id) return m;
+        const next = m.allergySelected.includes(allergy)
+          ? m.allergySelected.filter((a) => a !== allergy)
+          : [...m.allergySelected, allergy];
+        saveFamilyMember(id, { allergySelected: next });
+        return { ...m, allergySelected: next };
+      })
+    );
+  }
+
+  function setFamilyPreferences(id: string, text: string) {
+    setFamily((prev) => prev.map((m) => (m.id === id ? { ...m, preferences: text } : m)));
+  }
+
+  function setFamilyName(id: string, text: string) {
+    setFamily((prev) => prev.map((m) => (m.id === id ? { ...m, name: text } : m)));
+  }
+
   async function saveSettings(next: { allergySelected?: string[]; notifOn?: boolean }) {
     const nextAllergy = next.allergySelected ?? allergySelected;
     const nextNotif = next.notifOn ?? notifOn;
@@ -251,6 +342,7 @@ export default function App() {
   function openAiModal() {
     setAiMeal("朝食");
     setAiServings("2");
+    setAiFamilySelected([]);
     setAiMood("");
     setAiNote("");
     setAiAllergy(allergySelected);
@@ -278,7 +370,27 @@ export default function App() {
     const toolsText =
       tools.length === 0 ? "（現在、登録されている調理器具はありません）" : tools.map((t) => `・${t.name}`).join("\n");
 
-    const allergiesText = aiAllergy.length === 0 ? "なし" : aiAllergy.join("、");
+    const selectedFamily = family.filter((m) => aiFamilySelected.includes(m.id));
+    const labels = familyLabels(family);
+
+    const familyAllergies = selectedFamily.flatMap((m) => m.allergySelected);
+    const allergiesText =
+      aiAllergy.length === 0 && familyAllergies.length === 0
+        ? "なし"
+        : Array.from(new Set([...aiAllergy, ...familyAllergies])).join("、");
+
+    const familyText =
+      selectedFamily.length === 0
+        ? "（今回は自分だけで食べます）"
+        : selectedFamily
+            .map(
+              (m) =>
+                `・${labels[m.id]}：好き嫌い「${m.preferences.trim() || "特になし"}」／アレルギー「${
+                  m.allergySelected.length ? m.allergySelected.join("、") : "なし"
+                }」`
+            )
+            .join("\n");
+
     const preferencesText = aiMood.trim() || "特になし";
     const notesText = aiNote.trim() || "特になし";
 
@@ -324,6 +436,10 @@ ${allergiesText}
 ## 人数
 
 ${servings}
+
+## 一緒に食べる人
+
+${familyText}
 
 ## 食事区分
 
@@ -408,6 +524,8 @@ ${notesText}
 好きな食材や味付けについては、他の条件に反しない範囲で積極的に取り入れてください。
 
 「辛いものが苦手」「薄味が好き」「野菜が苦手」「魚が好き」など、食材だけでなく味・食感・料理ジャンルに関する好みも反映してください。
+
+「一緒に食べる人」に記載された人がいる場合は、その人ごとの好き嫌い・アレルギーも同じ重みで反映してください。一部の人にしか当てはまらない苦手食材は、その人だけを避けるのではなく献立全体から外してください（取り分け前提の提案はしないでください）。全員の好みが矛盾する場合は、無理に全員の好みを満たそうとせず、安全性（アレルギー）を最優先したうえで、できるだけ多くの人が満足できる落としどころを選んでください。
 
 ---
 
@@ -643,8 +761,8 @@ ${servings}人分の分量を記載してください。
 
 回答を出す前に、必ず以下を確認してください。
 
-* アレルギー対象を使用していない
-* 嫌いなものを不必要に使用していない
+* アレルギー対象を使用していない（一緒に食べる人のアレルギーを含む）
+* 嫌いなものを不必要に使用していない（一緒に食べる人の好き嫌いを含む）
 * 登録されていない調理器具を必要としていない
 * 人数に対して分量が不自然ではない
 * 指定された食事区分に適している
@@ -841,6 +959,104 @@ ${servings}人分の分量を記載してください。
             </div>
           ))}
         </div>
+
+        <h2 className="section-title">家族設定</h2>
+        <div className="app-sub" style={{ marginBottom: 10 }}>
+          続柄ごとにアレルギー・好き嫌いを登録すると、AI相談時に「誰と食べる？」から選べます
+        </div>
+        <div className={`category-block${familyOpen ? " open" : ""}`}>
+          <div className="category-head" onClick={() => setFamilyOpen((prev) => !prev)}>
+            <div className="category-head-left">
+              <span className="cat-icon">👪</span>
+              <span className="cat-name">家族</span>
+              <span className="cat-count">{family.length}</span>
+            </div>
+            <span className="chevron">▾</span>
+          </div>
+          <div className="category-body">
+            <div className="add-row" style={{ padding: "10px 16px 0" }}>
+              <select value={newRelation} onChange={(e) => setNewRelation(e.target.value)}>
+                {RELATION_OPTIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+              <button className="use-up-btn" style={{ padding: "0 16px" }} onClick={addFamilyMember}>
+                追加
+              </button>
+            </div>
+            {family.length === 0 ? (
+              <div className="cat-empty">登録されている家族はいません</div>
+            ) : (
+              family.map((m) => {
+                const label = familyLabels(family)[m.id];
+                const open = !!openMembers[m.id];
+                return (
+                  <div className="item-row" key={m.id} style={{ flexDirection: "column", alignItems: "stretch" }}>
+                    <div
+                      style={{ display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}
+                      onClick={() => setOpenMembers((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                    >
+                      <div className="item-info">
+                        <div className="item-name">{label}</div>
+                        <div className="item-expiry">
+                          {m.allergySelected.length > 0 ? `アレルギー${m.allergySelected.length}件` : "アレルギーなし"}
+                          {m.preferences ? "・好き嫌い登録済み" : ""}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <button
+                          className="use-up-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeFamilyMember(m.id);
+                          }}
+                        >
+                          削除
+                        </button>
+                        <span className="chevron" style={{ transform: open ? "rotate(180deg)" : "none" }}>
+                          ▾
+                        </span>
+                      </div>
+                    </div>
+                    {open && (
+                      <div style={{ marginTop: 10 }}>
+                        <label style={{ margin: "0 0 5px" }}>名前（任意）</label>
+                        <input
+                          type="text"
+                          placeholder="例）さくら"
+                          value={m.name}
+                          onChange={(e) => setFamilyName(m.id, e.target.value)}
+                          onBlur={(e) => saveFamilyMember(m.id, { name: e.target.value })}
+                        />
+                        <label>好き嫌い</label>
+                        <textarea
+                          placeholder="例）辛いものが苦手、魚が好き"
+                          value={m.preferences}
+                          onChange={(e) => setFamilyPreferences(m.id, e.target.value)}
+                          onBlur={(e) => saveFamilyMember(m.id, { preferences: e.target.value })}
+                        />
+                        <label>アレルギー</label>
+                        <div className="allergy-mini-grid">
+                          {ALLERGY_LIST.map((a) => (
+                            <div
+                              key={a}
+                              className={`allergy-mini${m.allergySelected.includes(a) ? " selected" : ""}`}
+                              onClick={() => toggleFamilyAllergy(m.id, a)}
+                            >
+                              {a}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </section>
 
       {/* フッター */}
@@ -923,6 +1139,29 @@ ${servings}人分の分量を記載してください。
               </div>
               <label>何人前?</label>
               <input type="number" min={1} value={aiServings} onChange={(e) => setAiServings(e.target.value)} />
+              <label>誰と食べる?</label>
+              {family.length === 0 ? (
+                <div className="app-sub">設定画面の「家族設定」で登録すると、ここから選べます</div>
+              ) : (
+                <div className="allergy-mini-grid">
+                  {family.map((m) => {
+                    const label = familyLabels(family)[m.id];
+                    return (
+                      <div
+                        key={m.id}
+                        className={`allergy-mini${aiFamilySelected.includes(m.id) ? " selected" : ""}`}
+                        onClick={() =>
+                          setAiFamilySelected((prev) =>
+                            prev.includes(m.id) ? prev.filter((x) => x !== m.id) : [...prev, m.id]
+                          )
+                        }
+                      >
+                        {label}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <label>今の気分・好き嫌い</label>
               <textarea
                 placeholder="例）さっぱりしたものが食べたい、辛いものは苦手、和食・洋食の気分、豆腐は絶対に使いたい"
