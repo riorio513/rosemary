@@ -128,7 +128,8 @@
   .footer-nav button.active{color:var(--primary-dark);font-weight:700;}
 
   /* 管理画面 */
-  .manage-top-actions{display:flex;justify-content:flex-end;margin-bottom:10px;}
+  .manage-top-actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-bottom:14px;}
+  .ai-btn-note{font-size:11px;color:var(--text-sub);text-align:right;}
   .ai-btn{
     background:linear-gradient(135deg,var(--primary),var(--primary-dark));
     color:#fff;border:none;border-radius:20px;
@@ -314,6 +315,7 @@
     <h1 class="page-title">冷蔵庫の管理</h1>
     <div class="manage-top-actions">
       <button class="ai-btn" onclick="openAiModal()">🤖 AIと献立を相談する</button>
+      <div class="ai-btn-note">個人で使用しているAIにコピペして使えるプロンプトを生成します</div>
     </div>
     <div id="category-list"></div>
   </section>
