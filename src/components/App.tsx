@@ -21,8 +21,8 @@ const ALLERGY_LIST = [
   "さけ", "さば", "大豆", "鶏肉", "バナナ", "豚肉", "もも", "やまいも", "りんご",
   "ゼラチン", "アーモンド", "まつたけ",
 ];
-const CAT_ICON: Record<string, string> = { 肉: "🥩", 魚: "🐟", 野菜: "🥬", 調味料: "🧂", その他: "🍱" };
-const CAT_ORDER = ["肉", "魚", "野菜", "調味料", "その他"];
+const CAT_ICON: Record<string, string> = { 肉: "🥩", 魚: "🐟", 野菜: "🥬", 乳製品: "🥛", 調味料: "🧂", その他: "🍱" };
+const CAT_ORDER = ["肉", "魚", "野菜", "乳製品", "調味料", "その他"];
 const MEALS = ["朝食", "昼食", "おやつ", "夕食"];
 const RELATION_OPTIONS = ["自分", "配偶者", "母", "父", "息子", "娘", "祖母", "祖父", "兄", "姉", "弟", "妹", "孫"];
 
@@ -1085,6 +1085,7 @@ ${servings}人分の分量を記載してください。
             <option value="肉">肉</option>
             <option value="魚">魚</option>
             <option value="野菜">野菜</option>
+            <option value="乳製品">乳製品</option>
             <option value="調味料">調味料</option>
             <option value="その他">その他</option>
           </select>
