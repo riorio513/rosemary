@@ -146,6 +146,7 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const [shoppingOpen, setShoppingOpen] = useState(false);
   const [shoppingInput, setShoppingInput] = useState("");
@@ -173,9 +174,9 @@ export default function App() {
     })();
   }, []);
 
-  function showToast(msg: string) {
+  function showToast(msg: string, duration = 1800) {
     setToast(msg);
-    setTimeout(() => setToast(""), 1800);
+    setTimeout(() => setToast(""), duration);
   }
 
   useEffect(() => {
@@ -195,9 +196,9 @@ export default function App() {
           (result) => {
             if (stopped || !result) return;
             stopped = true;
-            setFName(result.getText());
-            showToast("バーコードを読み取りました。品名を確認・修正してください");
+            const code = result.getText();
             setScanning(false);
+            lookupBarcode(code);
           }
         );
       } catch {
@@ -212,6 +213,22 @@ export default function App() {
       controls?.stop();
     };
   }, [scanning]);
+
+  async function lookupBarcode(code: string) {
+    showToast("商品名を検索しています…", 2500);
+    try {
+      const { name } = await api<{ name: string | null }>(`/api/lookup/${encodeURIComponent(code)}`);
+      if (name) {
+        setFName(name);
+        showToast("商品名を自動入力しました。内容をご確認ください", 3000);
+      } else {
+        showToast(`バーコード（${code}）は商品データベースに見つかりませんでした。品名をご自身で入力してください`, 3600);
+      }
+    } catch {
+      showToast(`バーコード（${code}）を読み取りましたが、商品名の検索に失敗しました。品名をご自身で入力してください`, 3600);
+    }
+    setTimeout(() => nameInputRef.current?.focus(), 50);
+  }
 
   function goTop() {
     setScreen("top");
@@ -1180,7 +1197,13 @@ ${servings}人分の分量を記載してください。
             </button>
           </div>
           <label>品名</label>
-          <input type="text" placeholder="例）豚こま肉" value={fName} onChange={(e) => setFName(e.target.value)} />
+          <input
+            ref={nameInputRef}
+            type="text"
+            placeholder="例）豚こま肉"
+            value={fName}
+            onChange={(e) => setFName(e.target.value)}
+          />
           {!scanning ? (
             <button type="button" className="secondary-btn" onClick={() => setScanning(true)}>
               📷 バーコードを読み取る
@@ -1203,7 +1226,7 @@ ${servings}人分の分量を記載してください。
             </div>
           )}
           <div className="app-sub" style={{ marginBottom: 0, marginTop: scanning ? 0 : 4 }}>
-            バーコードの数字を読み取るだけで、商品名の自動入力はまだ対応していません。読み取り後にご自身で品名を入力してください
+            バーコードから商品名の自動入力を試みます（商品データベースにない場合は見つからず、手入力をお願いすることがあります）
           </div>
           <label>カテゴリ</label>
           <select value={fCategory} onChange={(e) => setFCategory(e.target.value)}>
