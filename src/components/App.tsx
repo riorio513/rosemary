@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Item = {
   id: string;
@@ -43,6 +43,39 @@ function familyLabels(family: FamilyMember[]): Record<string, string> {
     labels[m.id] = totals[m.relation] > 1 ? `${m.relation}${counts[m.relation]}` : m.relation;
   });
   return labels;
+}
+
+type ShoppingRow = { name: string; amount: string; inStock: boolean };
+
+/** AIの回答テキストから「## 使用する材料」ブロック内の「・材料名：分量」形式の行を拾う */
+function parseIngredientLines(text: string): { name: string; amount: string }[] {
+  const startIdx = text.indexOf("使用する材料");
+  const section = startIdx === -1 ? text : text.slice(startIdx);
+  const rest = section.slice(6);
+  const endIdx = rest.search(/\n##[^#]|\n---/);
+  const block = endIdx === -1 ? section : section.slice(0, endIdx + 6);
+
+  const rows: { name: string; amount: string }[] = [];
+  for (const raw of block.split("\n")) {
+    const line = raw.trim();
+    const m = line.match(/^[*・\-]\s*(.+?)[：:]\s*(.+)$/);
+    if (!m) continue;
+    const name = m[1].trim();
+    const amount = m[2].trim();
+    if (!name || /^(家にある食材|使用する調味料)$/.test(name)) continue;
+    rows.push({ name, amount });
+  }
+  return rows;
+}
+
+function isInStock(name: string, items: Item[]): boolean {
+  const norm = (s: string) => s.replace(/[\s　]+/g, "").toLowerCase();
+  const n = norm(name);
+  if (!n) return false;
+  return items.some((i) => {
+    const iv = norm(i.name);
+    return iv.length > 0 && (n.includes(iv) || iv.includes(n));
+  });
 }
 
 async function api<T>(path: string, opts?: RequestInit): Promise<T> {
@@ -110,6 +143,14 @@ export default function App() {
   const [openMembers, setOpenMembers] = useState<Record<string, boolean>>({});
   const [newRelation, setNewRelation] = useState(RELATION_OPTIONS[0]);
 
+  const [scanning, setScanning] = useState(false);
+  const [scanNote, setScanNote] = useState("");
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const [shoppingOpen, setShoppingOpen] = useState(false);
+  const [shoppingInput, setShoppingInput] = useState("");
+  const [shoppingRows, setShoppingRows] = useState<ShoppingRow[] | null>(null);
+
   useEffect(() => {
     (async () => {
       try {
@@ -136,6 +177,41 @@ export default function App() {
     setToast(msg);
     setTimeout(() => setToast(""), 1800);
   }
+
+  useEffect(() => {
+    if (!scanning) return;
+    let stopped = false;
+    let controls: { stop: () => void } | null = null;
+    setScanNote("カメラを起動しています…");
+    (async () => {
+      try {
+        const { BrowserMultiFormatReader } = await import("@zxing/browser");
+        const reader = new BrowserMultiFormatReader();
+        if (stopped || !videoRef.current) return;
+        setScanNote("バーコードにカメラを向けてください");
+        controls = await reader.decodeFromConstraints(
+          { video: { facingMode: "environment" } },
+          videoRef.current,
+          (result) => {
+            if (stopped || !result) return;
+            stopped = true;
+            setFName(result.getText());
+            showToast("バーコードを読み取りました。品名を確認・修正してください");
+            setScanning(false);
+          }
+        );
+      } catch {
+        if (!stopped) {
+          showToast("カメラを利用できませんでした（権限をご確認ください）");
+          setScanning(false);
+        }
+      }
+    })();
+    return () => {
+      stopped = true;
+      controls?.stop();
+    };
+  }, [scanning]);
 
   function goTop() {
     setScreen("top");
@@ -336,7 +412,28 @@ export default function App() {
     setFDate("");
     setFCategory("肉");
     setFExpiryType("賞味");
+    setScanning(false);
     setAddOpen(true);
+  }
+
+  function closeAddModal() {
+    setScanning(false);
+    setAddOpen(false);
+  }
+
+  function openShoppingModal() {
+    setShoppingInput("");
+    setShoppingRows(null);
+    setShoppingOpen(true);
+  }
+
+  function buildShoppingList() {
+    const parsed = parseIngredientLines(shoppingInput);
+    if (parsed.length === 0) {
+      showToast("材料リストが見つかりませんでした。「使用する材料」を含む部分ごと貼り付けてください");
+      return;
+    }
+    setShoppingRows(parsed.map((p) => ({ ...p, inStock: isInStock(p.name, items) })));
   }
 
   function openAiModal() {
@@ -852,6 +949,10 @@ ${servings}人分の分量を記載してください。
             🤖 AIと献立を相談する
           </button>
           <div className="ai-btn-note">個人で使用しているAIにコピペして使えるプロンプトを生成します</div>
+          <button className="ai-btn" style={{ background: "linear-gradient(135deg,var(--accent),#d9713e)" }} onClick={openShoppingModal}>
+            🛒 買い物リストを作る
+          </button>
+          <div className="ai-btn-note">AIの回答をそのまま貼り付けると、家にあるものと買うものに分けます</div>
         </div>
         <div>
           {CAT_ORDER.map((cat) => {
@@ -1070,16 +1171,40 @@ ${servings}人分の分量を記載してください。
       </nav>
 
       {/* 新規登録モーダル */}
-      <div className={`modal-overlay${addOpen ? " active" : ""}`} onClick={(e) => e.target === e.currentTarget && setAddOpen(false)}>
+      <div className={`modal-overlay${addOpen ? " active" : ""}`} onClick={(e) => e.target === e.currentTarget && closeAddModal()}>
         <div className="modal-sheet">
           <div className="modal-head">
             <div className="modal-title">食材の新規登録</div>
-            <button className="close-x" onClick={() => setAddOpen(false)}>
+            <button className="close-x" onClick={closeAddModal}>
               ✕
             </button>
           </div>
           <label>品名</label>
           <input type="text" placeholder="例）豚こま肉" value={fName} onChange={(e) => setFName(e.target.value)} />
+          {!scanning ? (
+            <button type="button" className="secondary-btn" onClick={() => setScanning(true)}>
+              📷 バーコードを読み取る
+            </button>
+          ) : (
+            <div style={{ marginTop: 10 }}>
+              <video
+                ref={videoRef}
+                autoPlay
+                muted
+                playsInline
+                style={{ width: "100%", borderRadius: 12, background: "#000", display: "block" }}
+              />
+              <div className="app-sub" style={{ textAlign: "center", margin: "8px 0 0" }}>
+                {scanNote}
+              </div>
+              <button type="button" className="secondary-btn" onClick={() => setScanning(false)}>
+                キャンセル
+              </button>
+            </div>
+          )}
+          <div className="app-sub" style={{ marginBottom: 0, marginTop: scanning ? 0 : 4 }}>
+            バーコードの数字を読み取るだけで、商品名の自動入力はまだ対応していません。読み取り後にご自身で品名を入力してください
+          </div>
           <label>カテゴリ</label>
           <select value={fCategory} onChange={(e) => setFCategory(e.target.value)}>
             <option value="肉">肉</option>
@@ -1202,6 +1327,71 @@ ${servings}人分の分量を記載してください。
               </button>
               <button className="secondary-btn" onClick={() => setAiShowResult(false)}>
                 条件を編集する
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 買い物リストモーダル */}
+      <div
+        className={`modal-overlay${shoppingOpen ? " active" : ""}`}
+        onClick={(e) => e.target === e.currentTarget && setShoppingOpen(false)}
+      >
+        <div className="modal-sheet">
+          <div className="modal-head">
+            <div className="modal-title">買い物リストを作る</div>
+            <button className="close-x" onClick={() => setShoppingOpen(false)}>
+              ✕
+            </button>
+          </div>
+          {shoppingRows === null ? (
+            <div>
+              <label>AIの回答を貼り付け</label>
+              <textarea
+                style={{ minHeight: 220 }}
+                placeholder={"AIから返ってきた献立の回答をそのまま貼り付けてください（「使用する材料」を含む部分があれば自動で拾います）"}
+                value={shoppingInput}
+                onChange={(e) => setShoppingInput(e.target.value)}
+              />
+              <button className="primary-btn" onClick={buildShoppingList}>
+                リストを作る
+              </button>
+            </div>
+          ) : (
+            <div>
+              <h2 className="section-title">🛒 買うもの（{shoppingRows.filter((r) => !r.inStock).length}）</h2>
+              <div className="notice-list">
+                {shoppingRows.filter((r) => !r.inStock).length === 0 ? (
+                  <div className="empty-msg">買い足すものはありません</div>
+                ) : (
+                  shoppingRows
+                    .filter((r) => !r.inStock)
+                    .map((r, i) => (
+                      <div className="notice-card warn" key={i}>
+                        <div className="notice-name">{r.name}</div>
+                        <div className="notice-days">{r.amount}</div>
+                      </div>
+                    ))
+                )}
+              </div>
+              <h2 className="section-title">✅ 家にあるもの（{shoppingRows.filter((r) => r.inStock).length}）</h2>
+              <div className="notice-list">
+                {shoppingRows.filter((r) => r.inStock).length === 0 ? (
+                  <div className="empty-msg">該当するものはありません</div>
+                ) : (
+                  shoppingRows
+                    .filter((r) => r.inStock)
+                    .map((r, i) => (
+                      <div className="notice-card" key={i}>
+                        <div className="notice-name">{r.name}</div>
+                        <div className="notice-days">{r.amount}</div>
+                      </div>
+                    ))
+                )}
+              </div>
+              <button className="secondary-btn" onClick={() => setShoppingRows(null)}>
+                貼り直す
               </button>
             </div>
           )}
